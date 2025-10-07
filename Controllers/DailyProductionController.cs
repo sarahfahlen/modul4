@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Configuration;
 using DailyProduction.Models;
 
 namespace IbasAPI.Controllers
@@ -15,10 +16,12 @@ namespace IbasAPI.Controllers
 
         private List<DailyProductionDTO> _productionRepo;
         private readonly ILogger<DailyProductionController> _logger;
+        private readonly IConfiguration _config;
 
-        public DailyProductionController(ILogger<DailyProductionController> logger)
+        public DailyProductionController(ILogger<DailyProductionController> logger , IConfiguration config)
         {
             _logger = logger;
+            _config = config;
             /*
             _productionRepo = new List<DailyProductionDTO>
             {
@@ -72,28 +75,34 @@ namespace IbasAPI.Controllers
         */
         
         [HttpGet]
-        public IEnumerable<DailyProductionDTO> Get()
+        public IActionResult Get()
         {
-            var filePath = Path.Combine(Directory.GetCurrentDirectory(), "Data", "IBASProduction2022.csv");
+            string filePath;
+
+            if (System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform.Linux))
+            {
+                // Tjekker om OS = Linux --> Kører på Azure VM (Ubuntu) → brug mountet File Share
+                filePath = _config["CsvSettings:AzurePath"];
+            }
+            else
+            {
+                // Kører lokalt (OS) → brug Data-mappen i projektet
+                var local = _config["CsvSettings:LocalPath"];
+                filePath = Path.Combine(Directory.GetCurrentDirectory(), local);
+            }
 
             if (!System.IO.File.Exists(filePath))
             {
                 _logger.LogError("CSV file not found at " + filePath);
-                return new List<DailyProductionDTO>();
+                return NotFound("CSV file not found.");
             }
 
-            var lines = System.IO.File.ReadAllLines(filePath).Skip(1); // spring header over
+            var lines = System.IO.File.ReadAllLines(filePath).Skip(1);
             var list = new List<DailyProductionDTO>();
 
             foreach (var line in lines)
             {
                 var parts = line.Split(',');
-
-                // parts[0] = PartitionKey
-                // parts[1] = RowKey (dato)
-                // parts[2] = ProductionTime (ignoreres)
-                // parts[3] = itemsProduced
-                // parts[4] = itemsProduced@type (ignoreres)
 
                 int partitionKey = int.Parse(parts[0]);
                 DateTime date = DateTime.Parse(parts[1]);
@@ -104,17 +113,15 @@ namespace IbasAPI.Controllers
                 else if (partitionKey == 2) model = BikeModel.evIB100;
                 else if (partitionKey == 3) model = BikeModel.evIB200;
 
-                var dto = new DailyProductionDTO
+                list.Add(new DailyProductionDTO
                 {
                     Date = date,
                     Model = model,
                     ItemsProduced = produced
-                };
-
-                list.Add(dto);
+                });
             }
 
-            return list;
+            return Ok(list); // returnér som JSON
         }
     }
 }
